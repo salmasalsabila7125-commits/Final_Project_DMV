@@ -1,4 +1,5 @@
 import os
+import base64
 import streamlit as st
 import pandas as pd
 import numpy as np
@@ -48,9 +49,21 @@ div[data-baseweb="select"] *, div[data-baseweb="input"] * {{ color:#302D2C !impo
 .stMultiSelect [data-baseweb="tag"] * {{ color:#392D31 !important; }}
 .stButton>button, .stDownloadButton>button {{ border-radius:12px; background:{GREEN_DARK}; color:white; border:0; }}
 .stButton>button:hover, .stDownloadButton>button:hover {{ background:#344F35; color:white; }}
-div[data-testid="stTabs"] button {{ border-radius:12px 12px 0 0; color:#393633 !important; }}
-div[data-testid="stDataFrame"] {{ border:1px solid #E5DADD; border-radius:14px; overflow:hidden; background:#FFFFFF; }}
-div[data-testid="stDataFrame"] [role="grid"] {{ background:#FFFFFF !important; }}
+/* Tabs: both active and inactive labels remain clearly visible */
+div[data-testid="stTabs"] button {{ border-radius:12px 12px 0 0; color:#51464A !important; background:#F3E9EB !important; font-weight:700 !important; }}
+div[data-testid="stTabs"] button[aria-selected="true"] {{ color:#FFFFFF !important; background:#D95F87 !important; border-bottom:3px solid #456344 !important; }}
+div[data-testid="stTabs"] button[aria-selected="false"] {{ color:#51464A !important; background:#F1E9E9 !important; }}
+div[data-testid="stTabs"] button:hover {{ color:#456344 !important; background:#E6F0E3 !important; }}
+/* Sidebar controls and file uploader use soft, light surfaces */
+[data-testid="stSidebar"] [data-testid="stFileUploader"] section {{ background:#FFFDFD !important; border:1px dashed #C9AEB7 !important; }}
+[data-testid="stSidebar"] [data-testid="stFileUploader"] button {{ background:#E8F0E4 !important; color:#344F35 !important; border:1px solid #B8C9B1 !important; }}
+[data-testid="stSidebar"] div[data-baseweb="select"] > div,
+[data-testid="stSidebar"] div[data-baseweb="input"] > div {{ background:#FFFFFF !important; }}
+[data-testid="stSidebar"] [data-testid="stRadio"] label {{ color:#393633 !important; }}
+[data-testid="stSidebar"] [data-testid="stSlider"] [role="slider"] {{ background:#D95F87 !important; }}
+/* Data table container stays light */
+div[data-testid="stDataFrame"] {{ border:1px solid #E5DADD; border-radius:14px; overflow:hidden; background:#FFFFFF !important; color:#393633 !important; }}
+div[data-testid="stDataFrame"] [role="grid"], div[data-testid="stDataFrame"] canvas {{ background:#FFFFFF !important; color:#393633 !important; }}
 hr {{ border-color:#E5DADD; }}
 footer {{visibility:hidden;}}
 </style>
@@ -58,6 +71,32 @@ footer {{visibility:hidden;}}
 
 def metric_card(label, value, hint=""):
     st.markdown(f'<div class="metric"><div class="label">{label}</div><div class="value">{value}</div><div class="hint">{hint}</div></div>', unsafe_allow_html=True)
+
+def show_plot(fig, height=None):
+    # Force a consistent light chart canvas and readable labels on every Plotly chart.
+    fig.update_layout(
+        template="simple_white",
+        paper_bgcolor="#FFF9F7",
+        plot_bgcolor="#FFFFFF",
+        font=dict(color="#393633", family="DM Sans"),
+        legend=dict(font=dict(color="#393633"), title=dict(font=dict(color="#393633"))),
+        margin=dict(l=12, r=12, t=24, b=12),
+    )
+    fig.update_xaxes(color="#393633", gridcolor="#EAE1E2", zerolinecolor="#D9CDCF")
+    fig.update_yaxes(color="#393633", gridcolor="#EAE1E2", zerolinecolor="#D9CDCF")
+    if height:
+        fig.update_layout(height=height)
+    st.plotly_chart(fig, use_container_width=True)
+
+def animated_gif(path, width=160):
+    # Embed the original GIF bytes in an HTML img tag; st.image may show only frame 1.
+    with open(path, "rb") as f:
+        encoded = base64.b64encode(f.read()).decode("ascii")
+    st.markdown(
+        f'<img src="data:image/gif;base64,{encoded}" width="{width}" '
+        'style="display:block;margin:auto;background:transparent;" alt="Ilustrasi orang berbelanja">',
+        unsafe_allow_html=True
+    )
 
 def load_data():
     uploaded = st.sidebar.file_uploader("Upload Mall_Customers.csv", type=["csv"])
@@ -105,7 +144,7 @@ dbi = davies_bouldin_score(Xs, labels) if len(set(labels)) > 1 else np.nan
 
 header_gif, header_text = st.columns([1, 5], vertical_alignment="center")
 with header_gif:
-    st.image("assets/shopping.gif", width=150)
+    animated_gif("assets/shopping.gif", width=150)
 with header_text:
     st.markdown('<div class="hero"><div class="eyebrow">CUSTOMER INTELLIGENCE DASHBOARD</div><h1>Mall Customer Insights</h1><p>Dashboard segmentasi pelanggan berdasarkan <b>Annual Income</b> dan <b>Spending Score</b>. Jelajahi karakteristik setiap kelompok dan temukan peluang strategi pemasaran.</p></div>', unsafe_allow_html=True)
 
@@ -125,7 +164,7 @@ if page == "Overview":
         fig.update_traces(marker=dict(size=11,opacity=.85,line=dict(width=1,color="white")))
         fig.update_layout(template="simple_white", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#FFFDFC", font=dict(color="#393633",family="DM Sans"), xaxis=dict(gridcolor="#E9E2DF",zerolinecolor="#D8CFCC"), yaxis=dict(gridcolor="#E9E2DF",zerolinecolor="#D8CFCC"),
                           legend_title_text="Segment", margin=dict(l=10,r=10,t=20,b=10), height=420)
-        st.plotly_chart(fig,use_container_width=True)
+        show_plot(fig)
     with right:
         st.markdown("#### Komposisi gender")
         gender = work.Gender.value_counts().rename_axis("Gender").reset_index(name="Jumlah")
@@ -139,15 +178,15 @@ if page == "Overview":
     with t1:
         fig=px.histogram(work,x="Age",nbins=18,color_discrete_sequence=[PINK],opacity=.9)
         fig.update_layout(template="simple_white",height=280,margin=dict(l=5,r=5,t=10,b=5))
-        st.plotly_chart(fig,use_container_width=True)
+        show_plot(fig)
     with t2:
         fig=px.histogram(work,x=features[0],nbins=18,color_discrete_sequence=[GREEN])
         fig.update_layout(template="simple_white",height=280,margin=dict(l=5,r=5,t=10,b=5))
-        st.plotly_chart(fig,use_container_width=True)
+        show_plot(fig)
     with t3:
         fig=px.histogram(work,x=features[1],nbins=18,color_discrete_sequence=[PINK])
         fig.update_layout(template="simple_white",height=280,margin=dict(l=5,r=5,t=10,b=5))
-        st.plotly_chart(fig,use_container_width=True)
+        show_plot(fig)
 
 elif page == "Customer Segmentation":
     st.markdown('<div class="section-title">Customer segmentation</div><div class="section-sub">Pilih segmen untuk mengeksplorasi posisi pelanggan berdasarkan income dan spending score.</div>', unsafe_allow_html=True)
@@ -158,9 +197,9 @@ elif page == "Customer Segmentation":
                    labels={features[0]:"Annual Income (k$)",features[1]:"Spending Score"})
     fig.update_traces(marker=dict(size=13,opacity=.88,line=dict(width=1.2,color="white")))
     fig.update_layout(template="simple_white",height=520,plot_bgcolor="#FFFDFC",paper_bgcolor="rgba(0,0,0,0)",font=dict(color="#393633",family="DM Sans"),legend_title="Segmen",xaxis=dict(gridcolor="#E9E2DF"),yaxis=dict(gridcolor="#E9E2DF"))
-    st.plotly_chart(fig,use_container_width=True)
+    show_plot(fig)
     st.markdown("#### Data pelanggan")
-    st.dataframe(view[["CustomerID","Gender","Age"]+features+["Cluster label"]],use_container_width=True,hide_index=True)
+    st.dataframe(view[["CustomerID","Gender","Age"]+features+["Cluster label"]],use_container_width=True,hide_index=True,theme="light")
     st.download_button("⬇️ Download data dengan label cluster",view.to_csv(index=False).encode("utf-8"),"mall_customers_clustered.csv","text/csv")
 
 elif page == "Cluster Profile":
@@ -174,20 +213,20 @@ elif page == "Cluster Profile":
     with c1:
         fig=px.bar(profile,x="Cluster",y="Jumlah Pelanggan",color="Cluster",text="Jumlah Pelanggan",color_discrete_sequence=PALETTE)
         fig.update_layout(template="simple_white",showlegend=False,height=330,margin=dict(l=5,r=5,t=20,b=5))
-        st.plotly_chart(fig,use_container_width=True)
+        show_plot(fig)
     with c2:
         fig=px.scatter(profile,x="Rata-rata Income (k$)",y="Rata-rata Spending Score",size="Jumlah Pelanggan",
                        color="Cluster",text="Cluster",color_discrete_sequence=PALETTE)
         fig.update_traces(textposition="top center")
         fig.update_layout(template="simple_white",height=330,margin=dict(l=5,r=5,t=20,b=5))
-        st.plotly_chart(fig,use_container_width=True)
-    st.dataframe(profile.round(2),use_container_width=True,hide_index=True)
+        show_plot(fig)
+    st.dataframe(profile.round(2),use_container_width=True,hide_index=True,theme="light")
     st.markdown("#### Komposisi gender per cluster")
     gender_cluster=pd.crosstab(work["Cluster label"],work["Gender"]).reset_index()
     melt=gender_cluster.melt(id_vars="Cluster label",var_name="Gender",value_name="Jumlah")
     fig=px.bar(melt,x="Cluster label",y="Jumlah",color="Gender",barmode="group",color_discrete_sequence=[PINK,GREEN])
     fig.update_layout(template="simple_white",height=330,margin=dict(l=5,r=5,t=20,b=5))
-    st.plotly_chart(fig,use_container_width=True)
+    show_plot(fig)
 
 elif page == "Model Evaluation":
     st.markdown('<div class="section-title">Model evaluation</div><div class="section-sub">Evaluasi kualitas clustering menggunakan dua metrik yang digunakan dalam notebook.</div>', unsafe_allow_html=True)
@@ -208,13 +247,13 @@ elif page == "Model Evaluation":
         fig=px.line(met,x="Jumlah cluster",y="Silhouette Score",markers=True,color_discrete_sequence=[PINK])
         fig.add_vline(x=k,line_dash="dash",line_color=GREEN)
         fig.update_layout(template="simple_white",height=330)
-        st.plotly_chart(fig,use_container_width=True)
+        show_plot(fig)
     with tab2:
         fig=px.line(met,x="Jumlah cluster",y="Davies-Bouldin Index",markers=True,color_discrete_sequence=[GREEN])
         fig.add_vline(x=k,line_dash="dash",line_color=PINK)
         fig.update_layout(template="simple_white",height=330)
-        st.plotly_chart(fig,use_container_width=True)
-    st.dataframe(met.round(4),use_container_width=True,hide_index=True)
+        show_plot(fig)
+    st.dataframe(met.round(4),use_container_width=True,hide_index=True,theme="light")
     st.caption("Catatan: garis putus-putus menandai jumlah cluster yang sedang dipilih. Hasil dapat berubah ketika metode atau jumlah cluster diubah.")
 
 else:
