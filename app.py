@@ -1,0 +1,230 @@
+import streamlit as st
+import pandas as pd
+import numpy as np
+import plotly.express as px
+import plotly.graph_objects as go
+from sklearn.preprocessing import StandardScaler
+from sklearn.cluster import KMeans, AgglomerativeClustering
+from sklearn.metrics import silhouette_score, davies_bouldin_score
+
+st.set_page_config(page_title="Mall Customer Insights", page_icon="🍓", layout="wide")
+
+PINK = "#E96A91"
+PINK_LIGHT = "#FCE7EE"
+GREEN = "#789B72"
+GREEN_DARK = "#496B4A"
+CREAM = "#FFF9F5"
+INK = "#393B36"
+MUTED = "#77766F"
+PALETTE = ["#E96A91", "#789B72", "#F2B36D", "#8A83B8", "#69A9A2", "#D68BAA", "#A5B66B"]
+
+st.markdown(f"""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Playfair+Display:wght@600;700&display=swap');
+html, body, [class*="css"] {{ font-family:'DM Sans',sans-serif; color:{INK}; }}
+.stApp {{ background:linear-gradient(135deg,#FFF9F5 0%,#FFF5F7 48%,#F3F8F0 100%); }}
+[data-testid="stSidebar"] {{ background:linear-gradient(180deg,#FCE7EE 0%,#EFF5E9 100%); border-right:1px solid #eadde0; }}
+[data-testid="stSidebar"] * {{ color:{INK}; }}
+.hero {{ background:linear-gradient(115deg,#F7B7C9 0%,#FCE7EE 48%,#DCE9D4 100%); padding:28px 34px; border-radius:24px; border:1px solid #f1d8df; margin-bottom:20px; }}
+.hero h1 {{ font-family:'Playfair Display',serif; font-size:38px; color:#49363C; margin:0; }}
+.hero p {{ color:#5D6256; font-size:15px; margin:8px 0 0 0; }}
+.eyebrow {{ color:{GREEN_DARK}; text-transform:uppercase; letter-spacing:2px; font-weight:800; font-size:11px; }}
+.metric {{ background:rgba(255,255,255,.84); border:1px solid #eee0e2; border-radius:18px; padding:17px 19px; box-shadow:0 5px 18px rgba(88,60,70,.05); min-height:108px; }}
+.metric .label {{ color:{MUTED}; font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.7px; }}
+.metric .value {{ color:{INK}; font-size:29px; font-weight:800; margin-top:5px; }}
+.metric .hint {{ color:{GREEN_DARK}; font-size:11px; margin-top:2px; }}
+.section-title {{ font-family:'Playfair Display',serif; font-size:25px; color:#4A4140; margin:8px 0 3px 0; }}
+.section-sub {{ color:{MUTED}; font-size:13px; margin-bottom:14px; }}
+div[data-testid="stTabs"] button {{ border-radius:12px 12px 0 0; }}
+.stButton>button {{ border-radius:12px; background:{GREEN_DARK}; color:white; border:0; }}
+div[data-testid="stSelectbox"] label, div[data-testid="stSlider"] label {{ font-weight:700; }}
+div[data-testid="stDataFrame"] {{ border-radius:14px; overflow:hidden; }}
+footer {{visibility:hidden;}}
+</style>
+""", unsafe_allow_html=True)
+
+def metric_card(label, value, hint=""):
+    st.markdown(f'<div class="metric"><div class="label">{label}</div><div class="value">{value}</div><div class="hint">{hint}</div></div>', unsafe_allow_html=True)
+
+def load_data():
+    uploaded = st.sidebar.file_uploader("Upload Mall_Customers.csv", type=["csv"])
+    if uploaded is not None:
+        return pd.read_csv(uploaded)
+    for candidate in ["Mall_Customers.csv", "data/Mall_Customers.csv"]:
+        if os.path.exists(candidate):
+            return pd.read_csv(candidate)
+    return None
+
+st.sidebar.markdown("## 🍓 Matcha Customer Lab")
+st.sidebar.caption("Mall Customer Segmentation")
+df = load_data()
+if df is None:
+    st.markdown('<div class="hero"><div class="eyebrow">Customer intelligence dashboard</div><h1>🍓 Mall Customer Insights</h1><p>Memahami pola pendapatan dan perilaku belanja pelanggan melalui clustering.</p></div>', unsafe_allow_html=True)
+    st.info("Upload file **Mall_Customers.csv** melalui panel kiri untuk membuka dashboard interaktif.")
+    st.markdown("**Kolom yang dibutuhkan:** `CustomerID`, `Gender`, `Age`, `Annual Income (k$)`, `Spending Score (1-100)`.")
+    st.stop()
+
+required = ["CustomerID", "Gender", "Age", "Annual Income (k$)", "Spending Score (1-100)"]
+missing = [c for c in required if c not in df.columns]
+if missing:
+    st.error("Kolom berikut belum ditemukan: " + ", ".join(missing))
+    st.stop()
+df = df[required].copy().dropna()
+df["Gender"] = df["Gender"].astype(str)
+features = ["Annual Income (k$)", "Spending Score (1-100)"]
+X = df[features]
+scaler = StandardScaler()
+Xs = scaler.fit_transform(X)
+
+st.sidebar.markdown("---")
+page = st.sidebar.radio("NAVIGASI", ["Overview", "Customer Segmentation", "Cluster Profile", "Model Evaluation", "Business Insights"])
+method = st.sidebar.selectbox("Metode clustering", ["K-Means", "Agglomerative"])
+k = st.sidebar.slider("Jumlah cluster", min_value=2, max_value=10, value=5)
+if method == "K-Means":
+    labels = KMeans(n_clusters=k, random_state=42, n_init=10).fit_predict(Xs)
+else:
+    labels = AgglomerativeClustering(n_clusters=k, linkage="ward").fit_predict(Xs)
+work = df.copy()
+work["Cluster"] = labels.astype(int).astype(str)
+work["Cluster label"] = "Cluster " + work["Cluster"]
+sil = silhouette_score(Xs, labels) if len(set(labels)) > 1 else np.nan
+dbi = davies_bouldin_score(Xs, labels) if len(set(labels)) > 1 else np.nan
+
+st.markdown(f'<div class="hero"><div class="eyebrow">Strawberry Matcha • Customer analytics</div><h1>🍓 Mall Customer Insights</h1><p>Dashboard segmentasi pelanggan berdasarkan <b>Annual Income</b> dan <b>Spending Score</b>. Jelajahi karakteristik setiap kelompok dan temukan peluang strategi pemasaran.</p></div>', unsafe_allow_html=True)
+
+if page == "Overview":
+    st.markdown('<div class="section-title">Dashboard overview</div><div class="section-sub">Ringkasan dataset dan hasil clustering sesuai pengaturan di sidebar.</div>', unsafe_allow_html=True)
+    a,b,c,d = st.columns(4)
+    with a: metric_card("Total pelanggan", f"{len(work):,}", "Jumlah baris data")
+    with b: metric_card("Jumlah cluster", f"{k}", method)
+    with c: metric_card("Rata-rata usia", f"{work.Age.mean():.1f}", "Tahun")
+    with d: metric_card("Rata-rata income", f"${work[features[0]].mean():.1f}k", "Annual income")
+    left,right = st.columns([1.5,1])
+    with left:
+        st.markdown("#### Peta segmentasi pelanggan")
+        fig = px.scatter(work, x=features[0], y=features[1], color="Cluster label",
+                         hover_data=["CustomerID","Gender","Age"], color_discrete_sequence=PALETTE,
+                         labels={features[0]:"Annual Income (k$)",features[1]:"Spending Score"})
+        fig.update_traces(marker=dict(size=11,opacity=.85,line=dict(width=1,color="white")))
+        fig.update_layout(template="plotly_white", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(255,255,255,.7)",
+                          legend_title_text="Segment", margin=dict(l=10,r=10,t=20,b=10), height=420)
+        st.plotly_chart(fig,use_container_width=True)
+    with right:
+        st.markdown("#### Komposisi gender")
+        gender = work.Gender.value_counts().rename_axis("Gender").reset_index(name="Jumlah")
+        figg = px.pie(gender,names="Gender",values="Jumlah",hole=.62,color_discrete_sequence=[PINK,GREEN])
+        figg.update_traces(textposition="inside",textinfo="percent+label")
+        figg.update_layout(showlegend=False,margin=dict(l=5,r=5,t=10,b=5),height=270,paper_bgcolor="rgba(0,0,0,0)")
+        st.plotly_chart(figg,use_container_width=True)
+        metric_card("Silhouette score", f"{sil:.4f}", "Semakin tinggi umumnya semakin baik")
+    st.markdown("#### Distribusi karakteristik pelanggan")
+    t1,t2,t3 = st.tabs(["Usia","Pendapatan","Spending score"])
+    with t1:
+        fig=px.histogram(work,x="Age",nbins=18,color_discrete_sequence=[PINK],opacity=.9)
+        fig.update_layout(template="plotly_white",height=280,margin=dict(l=5,r=5,t=10,b=5))
+        st.plotly_chart(fig,use_container_width=True)
+    with t2:
+        fig=px.histogram(work,x=features[0],nbins=18,color_discrete_sequence=[GREEN])
+        fig.update_layout(template="plotly_white",height=280,margin=dict(l=5,r=5,t=10,b=5))
+        st.plotly_chart(fig,use_container_width=True)
+    with t3:
+        fig=px.histogram(work,x=features[1],nbins=18,color_discrete_sequence=[PINK])
+        fig.update_layout(template="plotly_white",height=280,margin=dict(l=5,r=5,t=10,b=5))
+        st.plotly_chart(fig,use_container_width=True)
+
+elif page == "Customer Segmentation":
+    st.markdown('<div class="section-title">Customer segmentation</div><div class="section-sub">Pilih segmen untuk mengeksplorasi posisi pelanggan berdasarkan income dan spending score.</div>', unsafe_allow_html=True)
+    selected = st.multiselect("Tampilkan cluster", options=sorted(work["Cluster"].unique(),key=int), default=sorted(work["Cluster"].unique(),key=int), format_func=lambda x:f"Cluster {x}")
+    view=work[work.Cluster.isin(selected)]
+    fig=px.scatter(view,x=features[0],y=features[1],color="Cluster label",hover_name="CustomerID",
+                   hover_data=["Gender","Age"],color_discrete_sequence=PALETTE,
+                   labels={features[0]:"Annual Income (k$)",features[1]:"Spending Score"})
+    fig.update_traces(marker=dict(size=13,opacity=.88,line=dict(width=1.2,color="white")))
+    fig.update_layout(template="plotly_white",height=520,plot_bgcolor="#FFFCFB",paper_bgcolor="rgba(0,0,0,0)",legend_title="Segmen")
+    st.plotly_chart(fig,use_container_width=True)
+    st.markdown("#### Data pelanggan")
+    st.dataframe(view[["CustomerID","Gender","Age"]+features+["Cluster label"]],use_container_width=True,hide_index=True)
+    st.download_button("⬇️ Download data dengan label cluster",view.to_csv(index=False).encode("utf-8"),"mall_customers_clustered.csv","text/csv")
+
+elif page == "Cluster Profile":
+    st.markdown('<div class="section-title">Cluster profile</div><div class="section-sub">Bandingkan rata-rata usia, pendapatan, spending score, dan jumlah anggota pada setiap cluster.</div>', unsafe_allow_html=True)
+    profile=work.groupby("Cluster").agg(
+        **{"Jumlah Pelanggan":("CustomerID","count"),"Rata-rata Usia":("Age","mean"),
+           "Rata-rata Income (k$)":(features[0],"mean"),"Rata-rata Spending Score":(features[1],"mean")}
+    ).reset_index()
+    profile["Persentase (%)"]=profile["Jumlah Pelanggan"]/len(work)*100
+    c1,c2=st.columns(2)
+    with c1:
+        fig=px.bar(profile,x="Cluster",y="Jumlah Pelanggan",color="Cluster",text="Jumlah Pelanggan",color_discrete_sequence=PALETTE)
+        fig.update_layout(template="plotly_white",showlegend=False,height=330,margin=dict(l=5,r=5,t=20,b=5))
+        st.plotly_chart(fig,use_container_width=True)
+    with c2:
+        fig=px.scatter(profile,x="Rata-rata Income (k$)",y="Rata-rata Spending Score",size="Jumlah Pelanggan",
+                       color="Cluster",text="Cluster",color_discrete_sequence=PALETTE)
+        fig.update_traces(textposition="top center")
+        fig.update_layout(template="plotly_white",height=330,margin=dict(l=5,r=5,t=20,b=5))
+        st.plotly_chart(fig,use_container_width=True)
+    st.dataframe(profile.round(2),use_container_width=True,hide_index=True)
+    st.markdown("#### Komposisi gender per cluster")
+    gender_cluster=pd.crosstab(work["Cluster label"],work["Gender"]).reset_index()
+    melt=gender_cluster.melt(id_vars="Cluster label",var_name="Gender",value_name="Jumlah")
+    fig=px.bar(melt,x="Cluster label",y="Jumlah",color="Gender",barmode="group",color_discrete_sequence=[PINK,GREEN])
+    fig.update_layout(template="plotly_white",height=330,margin=dict(l=5,r=5,t=20,b=5))
+    st.plotly_chart(fig,use_container_width=True)
+
+elif page == "Model Evaluation":
+    st.markdown('<div class="section-title">Model evaluation</div><div class="section-sub">Evaluasi kualitas clustering menggunakan dua metrik yang digunakan dalam notebook.</div>', unsafe_allow_html=True)
+    a,b=st.columns(2)
+    with a: metric_card("Silhouette score",f"{sil:.4f}","Rentang -1 hingga 1; nilai lebih tinggi lebih baik")
+    with b: metric_card("Davies-Bouldin index",f"{dbi:.4f}","Nilai lebih rendah umumnya lebih baik")
+    st.markdown("#### Perbandingan jumlah cluster")
+    rows=[]
+    for kk in range(2,11):
+        if method=="K-Means":
+            lab=KMeans(n_clusters=kk,random_state=42,n_init=10).fit_predict(Xs)
+        else:
+            lab=AgglomerativeClustering(n_clusters=kk,linkage="ward").fit_predict(Xs)
+        rows.append({"Jumlah cluster":kk,"Silhouette Score":silhouette_score(Xs,lab),"Davies-Bouldin Index":davies_bouldin_score(Xs,lab)})
+    met=pd.DataFrame(rows)
+    tab1,tab2=st.tabs(["Silhouette Score","Davies-Bouldin Index"])
+    with tab1:
+        fig=px.line(met,x="Jumlah cluster",y="Silhouette Score",markers=True,color_discrete_sequence=[PINK])
+        fig.add_vline(x=k,line_dash="dash",line_color=GREEN)
+        fig.update_layout(template="plotly_white",height=330)
+        st.plotly_chart(fig,use_container_width=True)
+    with tab2:
+        fig=px.line(met,x="Jumlah cluster",y="Davies-Bouldin Index",markers=True,color_discrete_sequence=[GREEN])
+        fig.add_vline(x=k,line_dash="dash",line_color=PINK)
+        fig.update_layout(template="plotly_white",height=330)
+        st.plotly_chart(fig,use_container_width=True)
+    st.dataframe(met.round(4),use_container_width=True,hide_index=True)
+    st.caption("Catatan: garis putus-putus menandai jumlah cluster yang sedang dipilih. Hasil dapat berubah ketika metode atau jumlah cluster diubah.")
+
+else:
+    st.markdown('<div class="section-title">Business insights</div><div class="section-sub">Interpretasi otomatis berbasis posisi rata-rata cluster terhadap median dataset. Gunakan sebagai bahan rekomendasi, bukan sebagai label resmi dari algoritma.</div>', unsafe_allow_html=True)
+    prof=work.groupby("Cluster").agg(n=("CustomerID","count"),income=(features[0],"mean"),spend=(features[1],"mean"),age=("Age","mean")).reset_index()
+    med_i=work[features[0]].median()
+    med_s=work[features[1]].median()
+    cards=st.columns(min(3,len(prof)))
+    for idx, row in prof.iterrows():
+        hi_i=row.income>=med_i
+        hi_s=row.spend>=med_s
+        if hi_i and hi_s:
+            title="High income • High spending"; desc="Pertimbangkan program loyalitas, layanan eksklusif, dan penawaran produk premium."
+        elif hi_i and not hi_s:
+            title="High income • Low spending"; desc="Coba promosi personal, rekomendasi produk, atau pengalaman belanja yang mendorong transaksi."
+        elif not hi_i and hi_s:
+            title="Lower income • High spending"; desc="Tawarkan bundling bernilai, promo berkala, dan program reward untuk menjaga engagement."
+        else:
+            title="Lower income • Low spending"; desc="Gunakan kampanye hemat, diskon produk pilihan, dan komunikasi yang relevan."
+        with cards[idx%len(cards)]:
+            st.markdown(f"""<div class="metric" style="margin-bottom:12px;min-height:205px">
+            <div class="label">CLUSTER {int(row.Cluster)} • {int(row.n)} pelanggan</div>
+            <div style="font-size:18px;font-weight:800;margin:12px 0;color:{GREEN_DARK if hi_s else PINK}">{title}</div>
+            <div style="font-size:13px;color:{MUTED};line-height:1.5">{desc}</div>
+            <div style="font-size:11px;color:{MUTED};margin-top:12px">Income: {row.income:.1f}k$ · Spending: {row.spend:.1f}</div>
+            </div>""",unsafe_allow_html=True)
+    st.info("Strategi di atas merupakan interpretasi sederhana dari rata-rata income dan spending score dibandingkan median seluruh pelanggan. Validasi kembali dengan konteks bisnis sebelum diterapkan.")
+
+st.markdown("---")
+st.markdown("<div style='text-align:center;color:#8B8981;font-size:11px;padding:5px'>🍓 Strawberry Matcha Customer Lab · Mall Customers Dataset · Interactive clustering dashboard</div>",unsafe_allow_html=True)
