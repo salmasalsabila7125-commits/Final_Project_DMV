@@ -9,7 +9,7 @@ from scipy.cluster.hierarchy import linkage, dendrogram
 from sklearn.preprocessing import StandardScaler
 from sklearn.cluster import KMeans, AgglomerativeClustering, DBSCAN, MeanShift, estimate_bandwidth
 from sklearn.mixture import GaussianMixture
-from sklearn.tree import DecisionTreeClassifier, export_text
+from sklearn.tree import DecisionTreeClassifier
 from sklearn.model_selection import cross_val_score, StratifiedKFold
 from sklearn.metrics import silhouette_score, davies_bouldin_score
 
@@ -270,4 +270,20 @@ else:
     st.success(f"Segment: {res}")
     st.write(next(info[c][1] for c, s in seg.items() if s == res))
     st.caption(f"Decision tree cross-validation accuracy: {acc:.0%}. This measures how well it copies the K-Means segments, not real customer behavior.")
-    with st.expander("Show decision rules"): st.code(export_text(tree, feature_names=F))
+    with st.expander("Show decision rules"):
+        t, rules = tree.tree_, []
+        def walk(node, lim):
+            if t.children_left[node] == -1:
+                row = {"Segment": tree.classes_[t.value[node][0].argmax()]}
+                for col, (low, high) in zip(F, lim):
+                    if low is None and high is None: row[col] = "Any"
+                    elif low is None: row[col] = f"≤ {high:g}"
+                    elif high is None: row[col] = f"> {low:g}"
+                    else: row[col] = f"> {low:g} and ≤ {high:g}"
+                rules.append(row); return
+            i, cut = t.feature[node], t.threshold[node]
+            left, right = [list(x) for x in lim], [list(x) for x in lim]
+            left[i][1], right[i][0] = cut, cut
+            walk(t.children_left[node], left); walk(t.children_right[node], right)
+        walk(0, [[None, None], [None, None]])
+        table(pd.DataFrame(rules).sort_values("Segment"), hide_index=True)
