@@ -7,7 +7,10 @@ import plotly.graph_objects as go
 import matplotlib.pyplot as plt
 from scipy.cluster.hierarchy import linkage, dendrogram
 from sklearn.preprocessing import StandardScaler
-from sklearn.cluster import KMeans, AgglomerativeClustering
+from sklearn.cluster import KMeans, AgglomerativeClustering, DBSCAN, MeanShift, estimate_bandwidth
+from sklearn.mixture import GaussianMixture
+from sklearn.tree import DecisionTreeClassifier, export_text
+from sklearn.model_selection import cross_val_score, StratifiedKFold
 from sklearn.metrics import silhouette_score, davies_bouldin_score
 
 st.set_page_config(page_title="Mall Customer Insights", page_icon="🛍️", layout="wide")
@@ -68,248 +71,203 @@ def show_plot(fig,height=420):
 
 def gif_html(path,width=145):
     with open(path,"rb") as f: b64=base64.b64encode(f.read()).decode("ascii")
-    st.markdown(f'<img src="data:image/gif;base64,{b64}" width="{width}" alt="Ilustrasi orang berbelanja" style="display:block;margin:auto;background:transparent;">',unsafe_allow_html=True)
+    st.markdown(f'<img src="data:image/gif;base64,{b64}" width="{width}" alt="Illustration of a person shopping" style="display:block;margin:auto;background:transparent;">',unsafe_allow_html=True)
 
 def load_data():
-    uploaded=st.sidebar.file_uploader("Upload Mall_Customers.csv",type=["csv"])
-    if uploaded is not None: return pd.read_csv(uploaded)
-    for p in ["Mall_Customers.csv","data/Mall_Customers.csv"]:
+    up = st.sidebar.file_uploader("Upload Mall_Customers.csv", type=["csv"])
+    if up is not None: return pd.read_csv(up)
+    for p in ["Mall_Customers.csv", "data/Mall_Customers.csv"]:
         if os.path.exists(p): return pd.read_csv(p)
-    return None
+
+def title(t): st.markdown(f'<div class="section-title">{t}</div>', unsafe_allow_html=True)
+def table(d, **kw): st.dataframe(d, use_container_width=True, **kw)
 
 st.sidebar.markdown("## Mall Customer Analytics")
-st.sidebar.caption("Mall Customer Segmentation")
-df=load_data()
+df = load_data()
 if df is None:
-    st.info("Unggah file Mall_Customers.csv di panel kiri untuk memulai.")
-    st.stop()
-required=["CustomerID","Gender","Age","Annual Income (k$)","Spending Score (1-100)"]
-missing=[c for c in required if c not in df.columns]
+    st.info("Upload Mall_Customers.csv in the left panel to start."); st.stop()
+INC, SPD = "Annual Income (k$)", "Spending Score (1-100)"
+F, NUM = [INC, SPD], ["Age", INC, SPD]
+missing = [c for c in ["CustomerID", "Gender"] + NUM if c not in df.columns]
 if missing:
-    st.error("Kolom belum lengkap: "+", ".join(missing)); st.stop()
-df=df[required].copy()
-if df.isnull().any().any():
-    st.warning("Terdapat missing value. Baris dengan nilai kosong dikeluarkan dari analisis dashboard.")
-    df=df.dropna()
-df["Gender"]=df["Gender"].astype(str)
-features=["Annual Income (k$)","Spending Score (1-100)"]
-X=df[features]
-scaler=StandardScaler()
-Xs=scaler.fit_transform(X)
-k=5
-km=KMeans(n_clusters=k,random_state=42,n_init=10)
-df["Cluster_KMeans"]=km.fit_predict(Xs)
-agg=AgglomerativeClustering(n_clusters=5,linkage="ward")
-df["Cluster_Agglo"]=agg.fit_predict(Xs)
-sil_k=silhouette_score(Xs,df["Cluster_KMeans"])
-dbi_k=davies_bouldin_score(Xs,df["Cluster_KMeans"])
-sil_a=silhouette_score(Xs,df["Cluster_Agglo"])
-dbi_a=davies_bouldin_score(Xs,df["Cluster_Agglo"])
+    st.error("Missing columns: " + ", ".join(missing)); st.stop()
+df = df[["CustomerID", "Gender"] + NUM].dropna()
+X = df[F]; Xs = StandardScaler().fit_transform(X)
 
+page = st.sidebar.radio("NAVIGATION", ["Overview", "Data Preprocessing", "Exploratory Data Analysis",
+    "K-Means Clustering", "Agglomerative Clustering", "GMM, DBSCAN & Mean Shift",
+    "Model Comparison", "Business Insights", "Check a Customer"])
 st.sidebar.markdown("---")
-page=st.sidebar.radio("NAVIGASI",["Overview","Data Preprocessing","Exploratory Data Analysis","K-Means Clustering","Agglomerative Clustering","Perbandingan Model","Business Insights"])
-st.sidebar.markdown("---")
-st.sidebar.markdown("**Pengaturan analisis**")
-k=st.sidebar.slider("Jumlah cluster (K)",2,8,5,1,help="Pengaturan ini diterapkan pada kedua metode clustering.")
-km=KMeans(n_clusters=k,random_state=42,n_init=10); df["Cluster_KMeans"]=km.fit_predict(Xs)
-agg=AgglomerativeClustering(n_clusters=k,linkage="ward"); df["Cluster_Agglo"]=agg.fit_predict(Xs)
-sil_k=silhouette_score(Xs,df["Cluster_KMeans"]); dbi_k=davies_bouldin_score(Xs,df["Cluster_KMeans"])
-sil_a=silhouette_score(Xs,df["Cluster_Agglo"]); dbi_a=davies_bouldin_score(Xs,df["Cluster_Agglo"])
-st.sidebar.caption(f"Kedua metode memakai {k} cluster (label 0–{k-1}). Grafik, profil, dan evaluasi ikut diperbarui.")
+k = st.sidebar.slider("Number of clusters (K)", 2, 8, 5, help="Applies to K-Means, Agglomerative and GMM.")
 
-# Hero repeated on each page
-c1,c2=st.columns([1,5],vertical_alignment="center")
-with c1: gif_html("assets/shopping.gif",145)
-with c2:
-    st.markdown('<div class="hero"><div class="eyebrow">Customer intelligence dashboard</div><h1>Mall Customer Insights</h1><p>Dashboard segmentasi pelanggan berdasarkan <b>Annual Income</b> dan <b>Spending Score</b>. Jelajahi karakteristik setiap kelompok dan temukan peluang strategi pemasaran.</p></div>',unsafe_allow_html=True)
+labels = {
+    "K-Means": KMeans(k, random_state=42, n_init=10).fit_predict(Xs),
+    "Agglomerative": AgglomerativeClustering(k).fit_predict(Xs),
+    "GMM": GaussianMixture(k, random_state=42, n_init=10).fit_predict(Xs),
+    "DBSCAN": DBSCAN(eps=0.35, min_samples=5).fit_predict(Xs),
+    "Mean Shift": MeanShift(bandwidth=estimate_bandwidth(Xs, quantile=0.15)).fit_predict(Xs),
+}
+rows = []
+for m, l in labels.items():
+    ok = l != -1
+    rows.append({"Method": m, "Clusters": len(set(l[ok])), "Noise": int((~ok).sum()),
+                 "Silhouette": silhouette_score(Xs[ok], l[ok]), "Davies-Bouldin": davies_bouldin_score(Xs[ok], l[ok])})
+scores = pd.DataFrame(rows)
 
-if page=="Overview":
-    st.markdown('<div class="section-title">Ringkasan dataset</div>',unsafe_allow_html=True)
-    a,b,c,d=st.columns(4)
-    with a: metric_card("Jumlah pelanggan",f"{len(df)}","Observasi dalam dataset")
-    with b: metric_card("Variabel",str(len(required)),"Termasuk ID dan karakteristik")
-    with c: metric_card("Gender terbanyak",df.Gender.value_counts().idxmax(),f"{df.Gender.value_counts().max()} pelanggan")
-    with d: metric_card("Jumlah cluster",str(k),"Pengaturan aktif untuk kedua metode")
-    st.markdown("### Alur analisis")
-    st.markdown("1. **Data preprocessing** — pemeriksaan missing value, duplikasi, outlier, pemilihan variabel, dan standardisasi.")
-    st.markdown("2. **EDA** — statistik deskriptif, distribusi usia/pendapatan/spending score, gender, hubungan antarvariabel, dan korelasi.")
-    st.markdown("3. **Clustering** — K-Means (Elbow dan Silhouette) serta Agglomerative (dendrogram), jumlah cluster dapat diatur melalui panel samping.")
-    st.markdown("4. **Profiling dan evaluasi** — karakteristik cluster, komposisi gender, rata-rata usia, Silhouette Score, dan Davies-Bouldin Index.")
-    st.markdown("### Hasil evaluasi utama")
-    e,f=st.columns(2)
-    with e: metric_card("Silhouette K-Means",f"{sil_k:.4f}","Lebih tinggi = pemisahan cluster lebih baik")
-    with f: metric_card("Silhouette Agglomerative",f"{sil_a:.4f}","Lebih tinggi = pemisahan cluster lebih baik")
-    st.info("K-Means memperoleh hasil evaluasi sedikit lebih baik pada konfigurasi cluster saat ini. Selisih metrik tetap perlu dipertimbangkan bersama karakteristik dan kebutuhan segmentasi.")
-    st.markdown("### Variabel yang digunakan untuk clustering")
-    st.write("Annual Income (k$) dan Spending Score (1-100). Variabel Age dan Gender digunakan untuk analisis karakteristik/profil pelanggan, bukan sebagai variabel pembentuk cluster.")
+def describe(inc, spd):
+    if 40 <= inc <= 70 and 35 <= spd <= 65:
+        return "Average Customers", "Use product bundles to keep them coming back."
+    if inc > df[INC].mean():
+        if spd > df[SPD].mean(): return "Premium Targets", "Offer loyalty programs and premium products."
+        return "Careful High Earners", "Send personalized promotions to raise their interest."
+    if spd > df[SPD].mean(): return "Young Spenders" , "Offer discounts and reward points."
+    return "Budget Customers", "Offer value deals with a lower marketing priority."
 
-elif page=="Data Preprocessing":
-    st.markdown('<div class="section-title">Data preprocessing</div>',unsafe_allow_html=True)
-    st.write("Tahap ini memeriksa kualitas data sebelum proses clustering.")
-    a,b,c=st.columns(3)
-    with a: metric_card("Missing value",str(int(df.isnull().sum().sum())),"Setelah data dibaca")
-    with b: metric_card("Data duplikat",str(int(df.duplicated().sum())),"Pemeriksaan seluruh kolom")
-    with c: metric_card("Ukuran dataset",f"{df.shape[0]} × {df.shape[1]}","Baris × kolom")
-    st.markdown("### Ringkasan pemeriksaan kolom")
-    st.dataframe(pd.DataFrame({"Tipe data":df.dtypes.astype(str),"Missing value":df.isnull().sum(),"Jumlah nilai unik":df.nunique()}),use_container_width=True)
-    st.markdown("### Pemilihan variabel clustering")
-    st.write("Variabel yang dipilih: **Annual Income (k$)** dan **Spending Score (1-100)**.")
-    st.dataframe(X.describe().round(2),use_container_width=True)
-    scaled=pd.DataFrame(Xs,columns=features)
-    l,r=st.columns(2)
-    with l:
-        fig=px.scatter(X,x=features[0],y=features[1],title="Sebelum standardisasi",color_discrete_sequence=[PINK])
-        show_plot(fig,350)
-    with r:
-        fig=px.scatter(scaled,x=features[0],y=features[1],title="Setelah standardisasi",color_discrete_sequence=[GREEN])
-        show_plot(fig,350)
-    st.markdown("### Pemeriksaan hasil standardisasi")
-    st.dataframe(pd.DataFrame({"Mean":scaled.mean(),"Standar deviasi populasi":scaled.std(ddof=0)}).round(4),use_container_width=True)
-    st.caption("StandardScaler digunakan agar kedua variabel memiliki skala yang sebanding dalam proses clustering.")
+cent = df.assign(c=labels["K-Means"]).groupby("c")[F].mean()
+info = {c: describe(r[INC], r[SPD]) for c, r in cent.iterrows()}
+names = [v[0] for v in info.values()]
+seg = {c: v[0] if names.count(v[0]) == 1 else f"{v[0]} ({c})" for c, v in info.items()}
+df["Segment"] = [seg[c] for c in labels["K-Means"]]
 
-elif page=="Exploratory Data Analysis":
-    st.markdown('<div class="section-title">Exploratory Data Analysis (EDA)</div>',unsafe_allow_html=True)
-    nums=["Age","Annual Income (k$)","Spending Score (1-100)"]
-    st.markdown("### Statistik deskriptif")
-    st.dataframe(df[nums].describe().round(2),use_container_width=True)
-    st.markdown("### Distribusi variabel numerik")
-    tabs=st.tabs(["Usia","Pendapatan","Spending score"])
-    for tab,col,title,color in zip(tabs,nums,["Age Distribution","Annual Income Distribution","Spending Score Distribution"],[GREEN,PINK,"#D95F87"]):
-        with tab:
-            fig=px.histogram(df,x=col,nbins=15,marginal="rug",title=title,color_discrete_sequence=[color])
-            show_plot(fig,360)
-    st.markdown("**Interpretasi distribusi:**")
-    st.markdown("- Usia pelanggan sekitar 18–70 tahun; paling banyak pada rentang 30–35 tahun. Kelompok usia lebih tua jumlahnya cenderung lebih sedikit.")
-    st.markdown("- Annual Income berada sekitar 15–137 k$; frekuensi tertinggi sekitar 60–80 k$, sedangkan pendapatan di atas 100 k$ relatif lebih sedikit.")
-    st.markdown("- Spending Score tersebar sekitar 1–99; konsentrasi terlihat pada skor 40–60, tetapi terdapat pula nilai sangat rendah dan sangat tinggi.")
-    st.markdown("### Distribusi gender")
-    gender=df.Gender.value_counts().rename_axis("Gender").reset_index(name="Jumlah pelanggan")
-    l,r=st.columns(2)
-    with l: show_plot(px.bar(gender,x="Gender",y="Jumlah pelanggan",color="Gender",color_discrete_map=GENDER_COLORS,title="Customer Distribution by Gender"),350)
-    with r: show_plot(px.pie(gender,names="Gender",values="Jumlah pelanggan",hole=.55,title="Proporsi gender",color="Gender",color_discrete_map=GENDER_COLORS),350)
-    st.write("Mayoritas pelanggan adalah perempuan, yaitu 112 pelanggan (56%), sedangkan laki-laki sebanyak 88 pelanggan (44%).")
-    st.markdown("### Hubungan Annual Income dan Spending Score")
-    show_plot(px.scatter(df,x=features[0],y=features[1],title="Annual Income vs Spending Score",color_discrete_sequence=[PINK],hover_data=["CustomerID","Gender","Age"]),430)
-    st.markdown("- Terdapat konsentrasi pelanggan pada pendapatan sekitar 40–70 k$ dan spending score 40–60.")
-    st.markdown("- Ada pelanggan berpendapatan tinggi dengan spending score tinggi, serta pelanggan berpendapatan tinggi dengan spending score rendah.")
-    st.markdown("- Pelanggan berpendapatan rendah juga memiliki variasi spending score yang cukup besar.")
-    corr=X.corr()
-    st.markdown("### Korelasi antarvariabel clustering")
-    show_plot(px.imshow(corr,text_auto=".2f",color_continuous_scale=["#B94D76","#F8DDE6","#FFF9F5","#DCE9D4","#456344"],zmin=-1,zmax=1,title="Correlation between Variables"),330)
-    st.write(f"Korelasi linear Annual Income dan Spending Score sebesar **{corr.iloc[0,1]:.3f}**. Hubungan linearnya sangat lemah; pendapatan tinggi belum tentu diikuti spending score tinggi.")
+def scatter(color, ttl, data=df):
+    show_plot(px.scatter(data, x=INC, y=SPD, color=color, title=ttl, color_discrete_sequence=PALETTE,
+                         hover_data=["CustomerID", "Gender", "Age"]), 450)
 
-elif page=="K-Means Clustering":
-    st.markdown('<div class="section-title">K-Means Clustering</div>',unsafe_allow_html=True)
-    st.markdown("### Menentukan jumlah cluster")
-    wcss=[]
-    for kk in range(1,11):
-        model=KMeans(n_clusters=kk,random_state=42,n_init=10).fit(Xs); wcss.append(model.inertia_)
-    sils=[]
-    for kk in range(2,11):
-        labels=KMeans(n_clusters=kk,random_state=42,n_init=10).fit_predict(Xs)
-        sils.append(silhouette_score(Xs,labels))
-    l,r=st.columns(2)
-    with l: show_plot(px.line(x=list(range(1,11)),y=wcss,markers=True,labels={"x":"Number of Clusters","y":"WCSS"},title="Elbow Method"),350)
-    with r: show_plot(px.line(x=list(range(2,11)),y=sils,markers=True,labels={"x":"Number of Clusters","y":"Silhouette Score"},title="Silhouette Score per K"),350)
-    st.dataframe(pd.DataFrame({"Jumlah cluster":range(2,11),"Silhouette Score":np.round(sils,4)}),use_container_width=True)
-    st.markdown("### Hasil clustering K-Means ({k} cluster)")
-    show_plot(px.scatter(df,x=features[0],y=features[1],color=df.Cluster_KMeans.astype(str),color_discrete_map={str(i):PALETTE[i] for i in range(k)},
-        hover_data=["CustomerID","Gender","Age"],labels={"color":"Cluster"},title="Hasil Clustering K-Means"),470)
-    prof=df.groupby("Cluster_KMeans").agg(**{"Rata-rata pendapatan":(features[0],"mean"),"Rata-rata spending score":(features[1],"mean"),"Rata-rata usia":("Age","mean"),"Jumlah pelanggan":("CustomerID","count")}).round(2)
-    st.markdown("### Profil cluster K-Means")
-    st.dataframe(prof,use_container_width=True)
-    st.markdown("**Karakteristik setiap cluster:**")
-    for cid,row in prof.iterrows():
-        inc="di atas rata-rata" if row["Rata-rata pendapatan"]>df[features[0]].mean()+5 else ("di bawah rata-rata" if row["Rata-rata pendapatan"]<df[features[0]].mean()-5 else "mendekati rata-rata")
-        spend="di atas rata-rata" if row["Rata-rata spending score"]>df[features[1]].mean()+5 else ("di bawah rata-rata" if row["Rata-rata spending score"]<df[features[1]].mean()-5 else "mendekati rata-rata")
-        st.markdown(f"- **Cluster {cid}:** pendapatan {inc} dan spending score {spend}, dengan {int(row['Jumlah pelanggan'])} pelanggan.")
-    st.markdown("### Komposisi gender dan usia")
-    gender_tab=pd.crosstab(df.Cluster_KMeans,df.Gender)
-    st.dataframe(gender_tab,use_container_width=True)
-    ageprof=df.groupby("Cluster_KMeans").Age.mean().round(2).rename("Rata-rata usia")
-    st.dataframe(ageprof,use_container_width=True)
-    st.write("Cluster 0, 1, 2, dan 4 didominasi perempuan, sedangkan Cluster 3 didominasi laki-laki. Cluster 2 memiliki rata-rata usia paling muda (25,27 tahun), sedangkan Cluster 4 paling tua (45,22 tahun).")
-    l,r=st.columns(2)
-    with l: show_plot(px.bar(gender_tab,barmode="group",title="Gender per cluster",color_discrete_map=GENDER_COLORS),350)
-    with r: show_plot(px.bar(ageprof.reset_index(),x="Cluster_KMeans",y="Rata-rata usia",title="Rata-rata usia per cluster",color_discrete_sequence=[GREEN]),350)
-    st.markdown("### Evaluasi K-Means")
-    a,b=st.columns(2)
-    with a: metric_card("Silhouette Score",f"{sil_k:.4f}","Semakin tinggi umumnya semakin baik")
-    with b: metric_card("Davies-Bouldin Index",f"{dbi_k:.4f}","Semakin rendah umumnya semakin baik")
+def profile(col, data=df):
+    p = data.groupby(col).agg(Customers=("Age", "size"), Age=("Age", "mean"), Income=(INC, "mean"),
+        Spending=(SPD, "mean"), Female_pct=("Gender", lambda g: 100 * (g == "Female").mean())).round(1)
+    p.columns = ["Customers", "Average age", "Average income (k$)", "Average spending", "Female (%)"]
+    return p
 
-elif page=="Agglomerative Clustering":
-    st.markdown('<div class="section-title">Agglomerative Hierarchical Clustering</div>',unsafe_allow_html=True)
-    st.markdown("### Dendrogram (Ward linkage)")
-    Z=linkage(Xs,method="ward")
-    fig,ax=plt.subplots(figsize=(12,5))
-    dendrogram(Z,truncate_mode="lastp",p=30,leaf_rotation=90,leaf_font_size=9,ax=ax)
-    ax.set_title("Dendrogram Agglomerative Hierarchical Clustering",color=GREEN_DARK)
-    ax.set_xlabel("Cluster",color=GREEN_DARK); ax.set_ylabel("Euclidean Distance",color=GREEN_DARK)
-    ax.tick_params(colors=GREEN_DARK); ax.grid(axis="y",alpha=.2)
-    fig.patch.set_facecolor("#FFF9F7"); ax.set_facecolor("#FFFFFF")
+def cluster_page(m):
+    d = df.assign(Cluster=labels[m].astype(str))
+    scatter("Cluster", f"{m} result", d)
+    st.markdown("### Cluster profile"); p = profile("Cluster", d); table(p)
+    a, b = st.columns(2)
+    with a: show_plot(px.histogram(d, x="Cluster", color="Gender", barmode="group", title="Gender per cluster", color_discrete_map=GENDER_COLORS), 350)
+    with b: show_plot(px.bar(p.reset_index(), x="Cluster", y="Average age", title="Average age per cluster", color_discrete_sequence=[GREEN]), 350)
+    s = scores.set_index("Method").loc[m]
+    a, b = st.columns(2)
+    with a: metric_card("Silhouette Score", f"{s['Silhouette']:.4f}", "Higher is better")
+    with b: metric_card("Davies-Bouldin Index", f"{s['Davies-Bouldin']:.4f}", "Lower is better")
+
+a, b = st.columns([1, 5], vertical_alignment="center")
+with a:
+    if os.path.exists("assets/shopping.gif"): gif_html("assets/shopping.gif", 145)
+with b:
+    st.markdown('<div class="hero"><div class="eyebrow">Customer intelligence dashboard</div><h1>Mall Customer Insights</h1><p>Customer segmentation based on <b>Annual Income</b> and <b>Spending Score</b>. Explore each group and find marketing opportunities.</p></div>', unsafe_allow_html=True)
+
+if page == "Overview":
+    title("Dataset summary")
+    for col, args in zip(st.columns(4), [("Customers", len(df), "In the dataset"),
+            ("Average age", f"{df.Age.mean():.1f}", "Years"), ("Average income", f"{df[INC].mean():.1f}", "k$ per year"),
+            ("Average spending", f"{df[SPD].mean():.1f}", "Score 1-100")]):
+        with col: metric_card(*args)
+    st.markdown("### Analysis flow\n1. Data preprocessing\n2. Exploratory data analysis\n3. Clustering with five methods\n4. Profiling and evaluation\n5. Business strategy and new customer check")
+    scatter("Segment", "Customer segments (K-Means)")
+
+elif page == "Data Preprocessing":
+    title("Data preprocessing")
+    for col, args in zip(st.columns(3), [("Missing values", int(df.isnull().sum().sum()), "After cleaning"),
+            ("Duplicate rows", int(df.duplicated().sum()), "All columns"), ("Dataset size", f"{len(df)} × 5", "Rows × columns")]):
+        with col: metric_card(*args)
+    st.markdown("### Clustering variables"); table(X.describe().round(2))
+    sc = pd.DataFrame(Xs, columns=F)
+    a, b = st.columns(2)
+    with a: show_plot(px.scatter(X, x=INC, y=SPD, title="Before standardization", color_discrete_sequence=[PINK]), 350)
+    with b: show_plot(px.scatter(sc, x=INC, y=SPD, title="After standardization", color_discrete_sequence=[GREEN]), 350)
+    st.caption("StandardScaler puts both variables on a comparable scale.")
+
+elif page == "Exploratory Data Analysis":
+    title("Exploratory data analysis")
+    table(df[NUM].describe().round(2))
+    for tab, col in zip(st.tabs(["Age", "Income", "Spending score"]), NUM):
+        with tab: show_plot(px.histogram(df, x=col, nbins=15, marginal="rug", color_discrete_sequence=[PINK]), 360)
+    g = df.Gender.value_counts().rename_axis("Gender").reset_index(name="Customers")
+    a, b = st.columns(2)
+    with a: show_plot(px.pie(g, names="Gender", values="Customers", hole=.55, color="Gender", color_discrete_map=GENDER_COLORS, title="Gender share"), 350)
+    with b:
+        ag = df.groupby(pd.cut(df.Age, [0, 25, 35, 50, 120], labels=["18-25", "26-35", "36-50", "51+"]), observed=True)[SPD].mean()
+        show_plot(px.bar(x=ag.index.astype(str), y=ag.values, labels={"x": "Age group", "y": "Average spending score"}, title="Spending score by age", color_discrete_sequence=[GREEN]), 350)
+    show_plot(px.imshow(df[NUM].corr(), text_auto=".2f", zmin=-1, zmax=1, color_continuous_scale=["#B94D76", "#FFF9F5", "#456344"], title="Correlation"), 380)
+    st.write(f"Age and spending score are negatively correlated ({df.Age.corr(df[SPD]):.2f}). Income and spending score have almost no linear relationship ({df[INC].corr(df[SPD]):.2f}).")
+
+elif page == "K-Means Clustering":
+    title("K-Means clustering")
+    fits = [KMeans(i, random_state=42, n_init=10).fit(Xs) for i in range(1, 11)]
+    a, b = st.columns(2)
+    with a: show_plot(px.line(x=list(range(1, 11)), y=[f.inertia_ for f in fits], markers=True, labels={"x": "K", "y": "WCSS"}, title="Elbow method"), 350)
+    with b: show_plot(px.line(x=list(range(2, 11)), y=[silhouette_score(Xs, f.labels_) for f in fits[1:]], markers=True, labels={"x": "K", "y": "Silhouette"}, title="Silhouette score by K"), 350)
+    cluster_page("K-Means")
+
+elif page == "Agglomerative Clustering":
+    title("Agglomerative hierarchical clustering")
+    fig, ax = plt.subplots(figsize=(12, 5))
+    dendrogram(linkage(Xs, method="ward"), truncate_mode="lastp", p=30, leaf_rotation=90, ax=ax)
+    ax.set_title("Dendrogram (Ward linkage)"); ax.set_ylabel("Euclidean distance")
     st.pyplot(fig); plt.close(fig)
-    st.markdown("Dendrogram menunjukkan semakin tinggi jarak penggabungan (Euclidean Distance), semakin besar perbedaan antarkelompok yang digabungkan.")
-    st.markdown("- Kelompok kiri dan tengah bergabung pada jarak relatif rendah.")
-    st.markdown("- Kelompok kanan memiliki beberapa penggabungan hingga jarak sekitar 10.")
-    st.markdown("- Penggabungan kelompok besar berikutnya terjadi pada jarak sekitar 15–16.")
-    st.info(f"Dendrogram memperlihatkan pola penggabungan kelompok pada beberapa tingkat jarak. Untuk analisis ini, Agglomerative menggunakan {k} cluster sesuai pengaturan di panel samping; jumlah tersebut dapat diubah untuk melihat perubahan segmentasi.")
-    st.markdown("### Hasil clustering Agglomerative ({k} cluster)")
-    show_plot(px.scatter(df,x=features[0],y=features[1],color=df.Cluster_Agglo.astype(str),color_discrete_map={str(i):PALETTE[i] for i in range(k)},
-        hover_data=["CustomerID","Gender","Age"],labels={"color":"Cluster"},title="Hasil Clustering Agglomerative"),460)
-    prof=df.groupby("Cluster_Agglo").agg(**{"Rata-rata pendapatan":(features[0],"mean"),"Rata-rata spending score":(features[1],"mean"),"Rata-rata usia":("Age","mean"),"Jumlah pelanggan":("CustomerID","count")}).round(2)
-    st.markdown("### Profil cluster Agglomerative")
-    st.dataframe(prof,use_container_width=True)
-    st.markdown("**Karakteristik setiap cluster:**")
-    for cid,row in prof.iterrows():
-        inc="di atas rata-rata" if row["Rata-rata pendapatan"]>df[features[0]].mean()+5 else ("di bawah rata-rata" if row["Rata-rata pendapatan"]<df[features[0]].mean()-5 else "mendekati rata-rata")
-        spend="di atas rata-rata" if row["Rata-rata spending score"]>df[features[1]].mean()+5 else ("di bawah rata-rata" if row["Rata-rata spending score"]<df[features[1]].mean()-5 else "mendekati rata-rata")
-        st.markdown(f"- **Cluster {cid}:** pendapatan {inc} dan spending score {spend}, dengan {int(row['Jumlah pelanggan'])} pelanggan.")
-    st.markdown("### Komposisi gender dan usia")
-    gender_tab=pd.crosstab(df.Cluster_Agglo,df.Gender)
-    st.dataframe(gender_tab,use_container_width=True)
-    ageprof=df.groupby("Cluster_Agglo").Age.mean().round(2).rename("Rata-rata usia")
-    st.dataframe(ageprof,use_container_width=True)
-    st.write("Cluster 3 memiliki rata-rata usia paling muda (25,33 tahun), sedangkan Cluster 4 paling tua (45,22 tahun). Cluster 0 didominasi laki-laki (18 pelanggan); Cluster 1, 2, 3, dan 4 didominasi perempuan.")
-    l,r=st.columns(2)
-    with l: show_plot(px.bar(gender_tab,barmode="group",title="Gender per cluster",color_discrete_map=GENDER_COLORS),350)
-    with r: show_plot(px.bar(ageprof.reset_index(),x="Cluster_Agglo",y="Rata-rata usia",title="Rata-rata usia per cluster",color_discrete_sequence=[GREEN]),350)
-    st.markdown("### Evaluasi Agglomerative")
-    a,b=st.columns(2)
-    with a: metric_card("Silhouette Score",f"{sil_a:.4f}","Semakin tinggi umumnya semakin baik")
-    with b: metric_card("Davies-Bouldin Index",f"{dbi_a:.4f}","Semakin rendah umumnya semakin baik")
+    st.caption("A higher merge distance means the merged groups are more different.")
+    cluster_page("Agglomerative")
 
-elif page=="Perbandingan Model":
-    st.markdown('<div class="section-title">Perbandingan K-Means dan Agglomerative</div>',unsafe_allow_html=True)
-    comp=pd.DataFrame({"Metode":["K-Means","Agglomerative"],"Silhouette Score":[sil_k,sil_a],"Davies-Bouldin Index":[dbi_k,dbi_a]})
-    st.dataframe(comp.round(4),use_container_width=True)
-    l,r=st.columns(2)
-    with l: show_plot(px.bar(comp,x="Metode",y="Silhouette Score",color="Metode",color_discrete_sequence=[PINK,GREEN],title="Perbandingan Silhouette Score"),350)
-    with r: show_plot(px.bar(comp,x="Metode",y="Davies-Bouldin Index",color="Metode",color_discrete_sequence=[PINK,GREEN],title="Perbandingan Davies-Bouldin Index"),350)
-    st.markdown("### Interpretasi hasil perbandingan")
-    st.markdown(f"- Silhouette Score K-Means sebesar **{sil_k:.4f}**, sedangkan Agglomerative sebesar **{sil_a:.4f}**. Nilai K-Means sedikit lebih tinggi.")
-    st.markdown(f"- Davies-Bouldin Index K-Means sebesar **{dbi_k:.4f}**, sedangkan Agglomerative sebesar **{dbi_a:.4f}**. Nilai K-Means lebih rendah.")
-    st.success("Berdasarkan kedua metrik tersebut, K-Means memberikan kualitas pengelompokan sedikit lebih baik pada konfigurasi ini. Namun, selisih nilai evaluasi relatif kecil sehingga performa kedua metode tergolong berdekatan.")
-    st.caption("Silhouette Score: semakin tinggi umumnya semakin baik. Davies-Bouldin Index: semakin rendah umumnya semakin baik.")
+elif page == "GMM, DBSCAN & Mean Shift":
+    title("Additional clustering methods")
+    note = {"GMM": "Gives each customer a probability of belonging to each cluster.",
+            "DBSCAN": "Finds dense groups. Cluster -1 marks noise (unusual customers).",
+            "Mean Shift": "Chooses the number of clusters automatically."}
+    for tab, m in zip(st.tabs(list(note)), note):
+        with tab:
+            st.write(note[m]); scatter("Cluster", f"{m} result", df.assign(Cluster=labels[m].astype(str)))
+    st.markdown("### Why these settings?")
+    a, b = st.columns(2)
+    with a: show_plot(px.line(x=list(range(2, 9)), y=[GaussianMixture(i, random_state=42, n_init=10).fit(Xs).bic(Xs) for i in range(2, 9)], markers=True, labels={"x": "Components", "y": "BIC (lower is better)"}, title="GMM model selection"), 350)
+    with b:
+        res = []
+        for e in [0.3, 0.35, 0.4, 0.5]:
+            l = DBSCAN(eps=e, min_samples=5).fit_predict(Xs); ok = l != -1
+            res.append({"eps": e, "Clusters": len(set(l[ok])), "Noise": int((~ok).sum()), "Silhouette": round(silhouette_score(Xs[ok], l[ok]), 3)})
+        st.write("DBSCAN eps test"); table(pd.DataFrame(res), hide_index=True)
 
-elif page=="Business Insights":
-    st.markdown('<div class="section-title">Business Insights</div>',unsafe_allow_html=True)
-    st.write("Bagian ini merangkum peluang strategi berdasarkan karakteristik kelompok pelanggan. Strategi berikut merupakan implikasi dari profil kelompok, bukan prediksi model.")
-    st.markdown("### Peluang strategi berdasarkan K-Means")
-    business_profile=df.groupby("Cluster_KMeans").agg(**{"Rata-rata pendapatan":(features[0],"mean"),"Rata-rata spending score":(features[1],"mean"),"Jumlah pelanggan":("CustomerID","count")}).round(2)
-    for cid,row in business_profile.iterrows():
-        inc="relatif tinggi" if row["Rata-rata pendapatan"]>df[features[0]].mean() else "relatif rendah"
-        spend="relatif tinggi" if row["Rata-rata spending score"]>df[features[1]].mean() else "relatif rendah"
-        if inc=="relatif tinggi" and spend=="relatif tinggi": idea="Pertimbangkan penawaran produk premium dan program loyalitas."
-        elif inc=="relatif tinggi": idea="Pertimbangkan promosi terarah untuk meningkatkan aktivitas belanja."
-        elif spend=="relatif tinggi": idea="Tawarkan produk yang relevan dengan preferensi belanja dan tetap memperhatikan keterjangkauan."
-        else: idea="Pertimbangkan produk ekonomis, diskon, atau paket bernilai terjangkau."
-        with st.expander(f"Cluster {cid} — {int(row['Jumlah pelanggan'])} pelanggan"):
-            st.write(f"Pendapatan {inc}; spending score {spend}.")
-            st.write(idea)
-    st.markdown("### Hal yang perlu diperhatikan")
-    st.markdown("- Segmentasi dibentuk dari Annual Income dan Spending Score; usia dan gender dipakai untuk memperkaya pemahaman profil.")
-    st.markdown("- Komposisi gender dan rata-rata usia berbeda pada masing-masing metode, sehingga interpretasi profil perlu merujuk pada metode yang dipilih.")
-    st.markdown("- Hasil K-Means dan Agglomerative hampir serupa berdasarkan metrik evaluasi, tetapi penomoran cluster antar-metode tidak boleh dianggap identik.")
-    st.markdown("### Unduh data hasil clustering")
-    export=df.copy()
-    st.download_button("⬇️ Download data dengan label kedua metode",export.to_csv(index=False).encode("utf-8"),"mall_customers_clustered.csv","text/csv")
+elif page == "Model Comparison":
+    title("Model comparison")
+    table(scores.round(4), hide_index=True)
+    a, b = st.columns(2)
+    for col, m in zip((a, b), ["Silhouette", "Davies-Bouldin"]):
+        with col: show_plot(px.bar(scores, x="Method", y=m, color="Method", color_discrete_sequence=PALETTE, title=m), 350)
+    full = scores[scores.Noise == 0]
+    st.success(f"Among methods that assign every customer, {full.loc[full.Silhouette.idxmax(), 'Method']} has the highest Silhouette and {full.loc[full['Davies-Bouldin'].idxmin(), 'Method']} has the lowest Davies-Bouldin. The differences between the top methods can be very small.")
+    st.caption("DBSCAN excludes noise points from its scores, so it is not directly comparable.")
+
+elif page == "Business Insights":
+    title("Business insights")
+    gen = st.multiselect("Gender", ["Female", "Male"], default=["Female", "Male"])
+    lo, hi = int(df.Age.min()), int(df.Age.max())
+    ages = st.slider("Age range", lo, hi, (lo, hi))
+    view = df[df.Gender.isin(gen) & df.Age.between(*ages)]
+    if view.empty: st.info("No customers match these filters.")
+    else:
+        table(profile("Segment", view))
+        n = view.Segment.value_counts().rename_axis("Segment").reset_index(name="Customers")
+        show_plot(px.bar(n, x="Segment", y="Customers", color="Segment", color_discrete_sequence=PALETTE, title="Segment size"), 350)
+        for c, s in seg.items():
+            if s in set(view.Segment):
+                with st.expander(s): st.write(info[c][1])
+    st.markdown("### Deeper view: adding age")
+    X3 = StandardScaler().fit_transform(df[NUM])
+    d3 = df.assign(Group=KMeans(6, random_state=42, n_init=10).fit_predict(X3).astype(str))
+    st.write("K-Means with age, income and spending score (6 groups) separates younger and older customers. Its scores are not comparable with the two-variable models.")
+    table(profile("Group", d3))
+    st.download_button("⬇️ Download clustered data", df.assign(**{m: l for m, l in labels.items()}).to_csv(index=False).encode(), "mall_customers_clustered.csv", "text/csv")
+
+else:
+    title("Check a customer segment")
+    tree = DecisionTreeClassifier(max_depth=4, random_state=42)
+    acc = cross_val_score(tree, X, df.Segment, cv=StratifiedKFold(5, shuffle=True, random_state=42)).mean()
+    tree.fit(X, df.Segment)
+    a, b = st.columns(2)
+    with a: inc = st.number_input(INC, 15, 137, 60)
+    with b: spd = st.number_input(SPD, 1, 99, 50)
+    res = tree.predict(pd.DataFrame([[inc, spd]], columns=F))[0]
+    st.success(f"Segment: {res}")
+    st.write(next(info[c][1] for c, s in seg.items() if s == res))
+    st.caption(f"Decision tree cross-validation accuracy: {acc:.0%}. This measures how well it copies the K-Means segments, not real customer behavior.")
+    with st.expander("Show decision rules"): st.code(export_text(tree, feature_names=F))
